@@ -85,6 +85,9 @@ void PgConnection::init()
     }
 
     PQsetnonblocking(connectionPtr_.get(), 1);
+    // A query callback can release the last reference to the client, which
+    // frees this connection while its channel is still handling the event.
+    channel_.tie(shared_from_this());
     channel_.setReadCallback([this]() {
         if (status_ == ConnectStatus::Bad)
         {
@@ -116,7 +119,7 @@ void PgConnection::init()
                 return;
             }
         }
-        else
+        else if (status_ != ConnectStatus::Bad)
         {
             pgPoll();
         }
@@ -147,6 +150,29 @@ void PgConnection::handleClosed()
     assert(closeCallback_);
     auto thisPtr = shared_from_this();
     closeCallback_(thisPtr);
+    // The connection can be lent to a transaction, which learns from the idle
+    // callback that its command has finished and then fails the commands queued
+    // behind it. The pool ignores the callback for a closed connection.
+    if (auto idleCallback = idleCb_)
+        idleCallback();
+}
+
+void PgConnection::handleSendFailure()
+{
+    LOG_ERROR << "send query error: " << PQerrorMessage(connectionPtr_.get());
+    if (PQstatus(connectionPtr_.get()) == CONNECTION_BAD)
+    {
+        handleClosed();
+        return;
+    }
+    if (isWorking_)
+    {
+        isWorking_ = false;
+        isPreparingStatement_ = false;
+        handleFatalError();
+        callback_ = nullptr;
+        idleCb_();
+    }
 }
 
 void PgConnection::disconnect()
@@ -236,6 +262,8 @@ void PgConnection::execSqlInLoop(
         auto exceptPtr =
             std::make_exception_ptr(drogon::orm::BrokenConnection());
         exceptCallback(exceptPtr);
+        if (auto idleCallback = idleCb_)
+            idleCallback();
         return;
     }
     sql_ = std::move(sql);
@@ -247,16 +275,7 @@ void PgConnection::execSqlInLoop(
         isPreparingStatement_ = false;
         if (PQsendQuery(connectionPtr_.get(), sql_.data()) == 0)
         {
-            LOG_ERROR << "send query error: "
-                      << PQerrorMessage(connectionPtr_.get());
-            if (isWorking_)
-            {
-                isWorking_ = false;
-                isPreparingStatement_ = false;
-                handleFatalError();
-                callback_ = nullptr;
-                idleCb_();
-            }
+            handleSendFailure();
             return;
         }
         flush();
@@ -276,16 +295,7 @@ void PgConnection::execSqlInLoop(
                                     format.data(),
                                     0) == 0)
             {
-                LOG_ERROR << "send query error: "
-                          << PQerrorMessage(connectionPtr_.get());
-                if (isWorking_)
-                {
-                    isWorking_ = false;
-                    isPreparingStatement_ = false;
-                    handleFatalError();
-                    callback_ = nullptr;
-                    idleCb_();
-                }
+                handleSendFailure();
                 return;
             }
         }
@@ -299,15 +309,7 @@ void PgConnection::execSqlInLoop(
                               static_cast<int>(paraNum),
                               nullptr) == 0)
             {
-                LOG_ERROR << "send query error: "
-                          << PQerrorMessage(connectionPtr_.get());
-                if (isWorking_)
-                {
-                    isWorking_ = false;
-                    handleFatalError();
-                    callback_ = nullptr;
-                    idleCb_();
-                }
+                handleSendFailure();
                 return;
             }
             parametersNumber_ = static_cast<int>(paraNum);
@@ -328,12 +330,6 @@ void PgConnection::handleRead()
     {
         LOG_ERROR << "Failed to consume pg input:"
                   << PQerrorMessage(connectionPtr_.get());
-        if (isWorking_)
-        {
-            isWorking_ = false;
-            handleFatalError();
-            callback_ = nullptr;
-        }
         handleClosed();
         return;
     }
@@ -379,6 +375,14 @@ void PgConnection::handleRead()
                 }
             }
         }
+    }
+    if (PQstatus(connectionPtr_.get()) == CONNECTION_BAD)
+    {
+        // libpq can read the end of the stream while it returns the server's
+        // last error. It then closes the socket itself, so the event loop never
+        // reports a close event for it.
+        handleClosed();
+        return;
     }
     if (isWorking_)
     {
@@ -465,15 +469,7 @@ void PgConnection::doAfterPreparing()
                             formats_.data(),
                             0) == 0)
     {
-        LOG_ERROR << "send query error: "
-                  << PQerrorMessage(connectionPtr_.get());
-        if (isWorking_)
-        {
-            isWorking_ = false;
-            handleFatalError();
-            callback_ = nullptr;
-            idleCb_();
-        }
+        handleSendFailure();
         return;
     }
     flush();

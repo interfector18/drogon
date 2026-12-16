@@ -108,6 +108,9 @@ void PgConnection::init()
     }
 
     PQsetnonblocking(connectionPtr_.get(), 1);
+    // A query callback can release the last reference to the client, which
+    // frees this connection while its channel is still handling the event.
+    channel_.tie(shared_from_this());
     channel_.setReadCallback([this]() {
         if (status_ == ConnectStatus::Bad)
         {
@@ -161,6 +164,10 @@ void PgConnection::handleClosed()
     assert(closeCallback_);
     auto thisPtr = shared_from_this();
     closeCallback_(thisPtr);
+    // Lets a transaction that borrowed the connection fail its queued commands.
+    // The pool ignores the callback for a closed connection.
+    if (auto idleCallback = idleCb_)
+        idleCallback();
 }
 
 void PgConnection::disconnect()
@@ -502,6 +509,14 @@ void PgConnection::handleRead()
             {
                 LOG_ERROR << "Failed to PQsendFlushRequest:"
                           << PQerrorMessage(connectionPtr_.get());
+                if (PQstatus(connectionPtr_.get()) == CONNECTION_BAD)
+                {
+                    // libpq has closed the socket itself, so the event loop
+                    // never reports a close event for it.
+                    isWorking_ = false;
+                    handleFatalError(true);
+                    handleClosed();
+                }
                 return;
             }
             res = std::shared_ptr<PGresult>(PQgetResult(connectionPtr_.get()),

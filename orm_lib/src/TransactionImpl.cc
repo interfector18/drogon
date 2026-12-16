@@ -427,6 +427,20 @@ void TransactionImpl::execNewTask()
     if (!isWorking_)
         return;
     assert(isWorking_);
+    if (connectionPtr_->status() == ConnectStatus::Bad)
+    {
+        // The server has discarded the transaction. Nothing more can be sent on
+        // this connection and it will not become idle again.
+        auto thisPtr = shared_from_this();
+        isWorking_ = false;
+        isCommitOrRollbackRequested_ = true;
+        isCommitedOrRolledback_ = true;
+        isRolledBack_ = true;
+        failBufferedCommands(std::make_exception_ptr(BrokenConnection(
+            "The connection was closed during the transaction")));
+        releaseConnection();
+        return;
+    }
     if (!isCommitedOrRolledback_)
     {
         auto thisPtr = shared_from_this();

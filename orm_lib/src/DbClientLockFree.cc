@@ -366,6 +366,9 @@ void DbClientLockFree::makeTrans(
 void DbClientLockFree::handleNewTask(const DbConnectionPtr &conn)
 {
     assert(conn);
+    // A closed connection has left the pool and must not be reused.
+    if (conn->status() == ConnectStatus::Bad)
+        return;
     assert(!conn->isWorking());
 
     if (!transCallbacks_.empty())

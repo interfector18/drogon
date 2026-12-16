@@ -45,6 +45,10 @@ add_executable(db_api_test
 		db_api_test.cc
         )
 
+add_executable(pg_dead_connection_test
+        pg_dead_connection_test.cc
+        )
+
 set_property(TARGET db_test PROPERTY CXX_STANDARD ${DROGON_CXX_STANDARD})
 set_property(TARGET db_test PROPERTY CXX_STANDARD_REQUIRED ON)
 set_property(TARGET db_test PROPERTY CXX_EXTENSIONS OFF)
@@ -64,3 +68,7 @@ set_property(TARGET conn_options_test PROPERTY CXX_EXTENSIONS OFF)
 set_property(TARGET db_api_test PROPERTY CXX_STANDARD ${DROGON_CXX_STANDARD})
 set_property(TARGET db_api_test PROPERTY CXX_STANDARD_REQUIRED ON)
 set_property(TARGET db_api_test PROPERTY CXX_EXTENSIONS OFF)
+
+set_property(TARGET pg_dead_connection_test PROPERTY CXX_STANDARD ${DROGON_CXX_STANDARD})
+set_property(TARGET pg_dead_connection_test PROPERTY CXX_STANDARD_REQUIRED ON)
+set_property(TARGET pg_dead_connection_test PROPERTY CXX_EXTENSIONS OFF)

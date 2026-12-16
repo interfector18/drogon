@@ -403,6 +403,9 @@ std::shared_ptr<Transaction> DbClientImpl::newTransaction(
 
 void DbClientImpl::handleNewTask(const DbConnectionPtr &connPtr)
 {
+    // A closed connection has left the pool and must not be reused.
+    if (connPtr->status() == ConnectStatus::Bad)
+        return;
     std::function<void(const std::shared_ptr<Transaction> &)> transCallback;
     TransactionType transType{TransactionType::Deferred};
     std::shared_ptr<SqlCmd> cmd;

@@ -203,6 +203,7 @@ class PgConnection : public DbConnection,
     void handleRead();
     void pgPoll();
     void handleClosed();
+    void handleSendFailure();
 
     void execSqlInLoop(
         std::string_view &&sql,
